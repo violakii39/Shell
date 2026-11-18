@@ -61,6 +61,7 @@ typedef struct{
     char **args;
     int argsc;
     bool pipe_to_next;
+    bool is_subshell;
 } command;
 
 int group_commands(char *args[], int argsc, command commands[]);

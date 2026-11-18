@@ -74,6 +74,9 @@ int split_operators(char *token, char *args[], int *argsc){
             else if(token[p2]==';'){
                 op=";";
             }
+            else if(token[p2]==')'){
+                op=")";
+            }
             if(p2>p1){
                 if(*argsc>=MAX_ARGS-1) return -1;
                 token[p2]='\0';
@@ -134,11 +137,13 @@ int group_commands(char *args[], int argsc, command commands[]){
     bool at_end=false;
     bool is_pipe;
     bool is_batch;
+    bool is_subshell;
     for(int p2=0;p2<=argsc;p2++){
         at_end=(p2==argsc);
         is_pipe=(!at_end && strcmp(args[p2],"|")==0);
         is_batch=(!at_end && strcmp(args[p2],";")==0);
-        if(!at_end && !is_batch && !is_pipe) continue;
+        is_subshell(!at_end && strcmp(args[p2],")")==0);
+        if(!at_end && !is_batch && !is_pipe && !is_subshell) continue;
         if(p2==p1){
             if(at_end && commandc>0 && !commands[commandc-1].pipe_to_next) break;
             fprintf(stderr, "empty command error\n");
@@ -148,6 +153,7 @@ int group_commands(char *args[], int argsc, command commands[]){
         commands[commandc].args=&args[p1];
         commands[commandc].argsc=(p2-p1);
         commands[commandc].pipe_to_next=is_pipe;
+        commands[commandc].is_subshell=is_subshell;
         commandc++;
         args[p2]=NULL;
         p1=p2+1;
