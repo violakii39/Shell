@@ -126,7 +126,6 @@ void child(char *args[], int argsc)
     ///Use execvp to load the binary 
     ///of the command specified in args[ARG_PROGNAME].
     ///For reference, see the code in lecture 3.
-    
     execvp(args[ARG_PROGNAME],args);
     perror("execvp");
     exit(1);
@@ -143,21 +142,25 @@ int group_commands(char *args[], int argsc, command commands[]){
     bool is_batch;
 
     int depth=0;
-    
+
     
 
     for(int p2=0;p2<=argsc;p2++){
         at_end=(p2==argsc);
-        is_pipe=(!at_end && depth==0 && strcmp(args[p2],"|")==0);
-        is_batch=(!at_end && depth==0 && strcmp(args[p2],";")==0);
+
 
         if(!at_end){
             if(strcmp(args[p2],"(")==0) depth++;
-            else if(strcmp(args[p2],")")==0){
+            else if(strcmp(args[p2],")")==0) {
                 depth--;
-                if(depth==0) args[p2]=NULL;
-            } 
+                if(depth==0) args[p2] =NULL;
+                continue;
+            }
         }
+
+        is_pipe=(!at_end && depth==0 && strcmp(args[p2],"|")==0);
+        is_batch=(!at_end && depth==0 && strcmp(args[p2],";")==0);
+
         
         if(!at_end && !is_batch && !is_pipe) continue;
         if(p2==p1){
@@ -166,22 +169,21 @@ int group_commands(char *args[], int argsc, command commands[]){
             return -1;
         }
 
-        
-
         commands[commandc].pipe_to_next=is_pipe;
         commands[commandc].is_subshell=(strcmp(args[p1],"(")==0);
 
         if(commands[commandc].is_subshell){
             commands[commandc].args=&args[p1+1];
+            args[p2]=NULL;
             commands[commandc].argsc=(p2-p1-2);
         } 
         else {
             commands[commandc].args=&args[p1];
+            args[p2]=NULL;
             commands[commandc].argsc=(p2-p1);
         }
-        args[p2]=NULL;
+
         commandc++;
-        
         p1=p2+1;
     }
     return commandc;
@@ -232,7 +234,7 @@ void execute_commands(command commands[], int commandc, char *lwd){
                 int inner_argsc=0;
                 while (cmd->args[inner_argsc]!=NULL) inner_argsc++;
                 configure_redirection_dup(&cmd->args[inner_argsc+1], cmd->argsc-inner_argsc);
-                command inner[MAX_ARGS];
+                command inner[MAX_COMS];
                 int innerc = group_commands(cmd->args,inner_argsc, inner);
                 execute_commands(inner,innerc, lwd);
                 _exit(0);
