@@ -55,7 +55,7 @@ int split_operators(char *token, char *args[], int *argsc){
     int p1=0;
     int p2=0;
     while(token[p2]!='\0'){
-        if(token[p2]=='<'||token[p2]=='>'||token[p2]=='|'||token[p2]==';'){
+        if(token[p2]=='<'||token[p2]=='>'||token[p2]=='|'||token[p2]==';'||token[p2]=='('||token[p2]==')'){
             char *op;
             int op_len=1;
             if(token[p2]=='<'){
@@ -73,6 +73,9 @@ int split_operators(char *token, char *args[], int *argsc){
             }
             else if(token[p2]==';'){
                 op=";";
+            }
+            else if(token[p2]=='('){
+                op="(";
             }
             else if(token[p2]==')'){
                 op=")";
@@ -123,6 +126,7 @@ void child(char *args[], int argsc)
     ///Use execvp to load the binary 
     ///of the command specified in args[ARG_PROGNAME].
     ///For reference, see the code in lecture 3.
+    
     execvp(args[ARG_PROGNAME],args);
     perror("execvp");
     exit(1);
@@ -137,47 +141,75 @@ int group_commands(char *args[], int argsc, command commands[]){
     bool at_end=false;
     bool is_pipe;
     bool is_batch;
-    bool is_subshell;
+
+    int depth=0;
+    
+    
+
     for(int p2=0;p2<=argsc;p2++){
         at_end=(p2==argsc);
-        is_pipe=(!at_end && strcmp(args[p2],"|")==0);
-        is_batch=(!at_end && strcmp(args[p2],";")==0);
-        is_subshell(!at_end && strcmp(args[p2],")")==0);
-        if(!at_end && !is_batch && !is_pipe && !is_subshell) continue;
+        is_pipe=(!at_end && depth==0 && strcmp(args[p2],"|")==0);
+        is_batch=(!at_end && depth==0 && strcmp(args[p2],";")==0);
+
+        if(!at_end){
+            if(strcmp(args[p2],"(")==0) depth++;
+            else if(strcmp(args[p2],")")==0){
+                depth--;
+                if(depth==0) args[p2]=NULL;
+            } 
+        }
+        
+        if(!at_end && !is_batch && !is_pipe) continue;
         if(p2==p1){
             if(at_end && commandc>0 && !commands[commandc-1].pipe_to_next) break;
             fprintf(stderr, "empty command error\n");
             return -1;
         }
 
-        commands[commandc].args=&args[p1];
-        commands[commandc].argsc=(p2-p1);
+        
+
         commands[commandc].pipe_to_next=is_pipe;
-        commands[commandc].is_subshell=is_subshell;
-        commandc++;
+        commands[commandc].is_subshell=(strcmp(args[p1],"(")==0);
+
+        if(commands[commandc].is_subshell){
+            commands[commandc].args=&args[p1+1];
+            commands[commandc].argsc=(p2-p1-2);
+        } 
+        else {
+            commands[commandc].args=&args[p1];
+            commands[commandc].argsc=(p2-p1);
+        }
         args[p2]=NULL;
+        commandc++;
+        
         p1=p2+1;
     }
     return commandc;
 }
 
 void execute_commands(command commands[], int commandc, char *lwd){
-    int prev_read=-1;
+    int prev_pipeout=-1;
     int pending=0;
 
+    //for piped commands separated by |, first command's stdout and second command's stdin goes into the pipe
     for(int i=0;i<commandc;i++){
         command *cmd=&commands[i];
-        if(prev_read==-1 && !cmd->pipe_to_next){
+
+        //no previous incoming pipe & not piped to next command -> single command, execute directly
+        if(prev_pipeout==-1 && !cmd->pipe_to_next && !cmd->is_subshell){
             launch_program(cmd->args, cmd->argsc, lwd);
             reap();
             continue;
         }
 
+        //command is piped, initialize pipe
         int fd[2];
         if(cmd->pipe_to_next && pipe(fd)==-1){
             perror("pipe");
             exit(1);
         }
+
+        //fd[0] = read end of pipe, fd[1] = write end of pipe
 
         pid_t pid=fork();
 
@@ -187,27 +219,37 @@ void execute_commands(command commands[], int commandc, char *lwd){
         }
 
         if(pid==0){
-            if(prev_read!=-1){
-                dup2(prev_read, STDIN_FILENO);
-                close(prev_read);
+            if(prev_pipeout!=-1){ //the previous command piped, configure stdin to previous pipe's output
+                dup2(prev_pipeout, STDIN_FILENO);
+                close(prev_pipeout);//close redundant descriptors
             }
-            if(cmd->pipe_to_next){
-                close(fd[0]);
+            if(cmd->pipe_to_next){ //current command pipes to next command, configure stdout to pipe's input
+                close(fd[0]);//close unused end
                 dup2(fd[1], STDOUT_FILENO);
-                close(fd[1]);
+                close(fd[1]);//closed redundant descriptors
             }
-            configure_redirection_dup(cmd->args, cmd->argsc);
+            if(cmd->is_subshell){
+                int inner_argsc=0;
+                while (cmd->args[inner_argsc]!=NULL) inner_argsc++;
+                configure_redirection_dup(&cmd->args[inner_argsc+1], cmd->argsc-inner_argsc);
+                command inner[MAX_ARGS];
+                int innerc = group_commands(cmd->args,inner_argsc, inner);
+                execute_commands(inner,innerc, lwd);
+                _exit(0);
+            }
+            configure_redirection_dup(cmd->args, cmd->argsc);//configure redireection within command
             child(cmd->args,cmd->argsc);
             exit(1);
         }
-        pending++;
-        if(prev_read!=-1) close(prev_read);
-        if(cmd->pipe_to_next){
-            close(fd[1]);
-            prev_read=fd[0];
+
+        pending++;//record +1 pending piped command for later reaping
+        if(prev_pipeout!=-1) close(prev_pipeout);
+        if(cmd->pipe_to_next){ //current command didn't reach end of pipe line, do not reap, keep launching next command
+            close(fd[1]);//close fd[1] on parents end
+            prev_pipeout=fd[0];//current command piped, send input end of pipe to next command for dup configuration
         }
-        else{
-            prev_read=-1;
+        else{//reached end of pipeline
+            prev_pipeout=-1;
             for(int j=0;j<pending;j++) reap();
             pending=0;
         }
@@ -296,10 +338,7 @@ void launch_program(char *args[], int argsc, char *lwd)
         return;
     }
 
-    
     pid_t pid=fork();
-
-
 
     if(pid<0){
         printf("fork failed\n");
