@@ -140,10 +140,28 @@ int group_commands(char *args[], int argsc, command commands[]){
     bool at_end=false;
     bool is_pipe;
     bool is_batch;
+
+    int depth=0;
+
+    
+
     for(int p2=0;p2<=argsc;p2++){
         at_end=(p2==argsc);
-        is_pipe=(!at_end && strcmp(args[p2],"|")==0);
-        is_batch=(!at_end && strcmp(args[p2],";")==0);
+
+
+        if(!at_end){
+            if(strcmp(args[p2],"(")==0) depth++;
+            else if(strcmp(args[p2],")")==0) {
+                depth--;
+                if(depth==0) args[p2] =NULL;
+                continue;
+            }
+        }
+
+        is_pipe=(!at_end && depth==0 && strcmp(args[p2],"|")==0);
+        is_batch=(!at_end && depth==0 && strcmp(args[p2],";")==0);
+
+        
         if(!at_end && !is_batch && !is_pipe) continue;
         if(p2==p1){
             if(at_end && commandc>0 && !commands[commandc-1].pipe_to_next) break;
@@ -151,11 +169,21 @@ int group_commands(char *args[], int argsc, command commands[]){
             return -1;
         }
 
-        commands[commandc].args=&args[p1];
-        commands[commandc].argsc=(p2-p1);
         commands[commandc].pipe_to_next=is_pipe;
+        commands[commandc].is_subshell=(strcmp(args[p1],"(")==0);
+
+        if(commands[commandc].is_subshell){
+            commands[commandc].args=&args[p1+1];
+            args[p2]=NULL;
+            commands[commandc].argsc=(p2-p1-2);
+        } 
+        else {
+            commands[commandc].args=&args[p1];
+            args[p2]=NULL;
+            commands[commandc].argsc=(p2-p1);
+        }
+
         commandc++;
-        args[p2]=NULL;
         p1=p2+1;
     }
     return commandc;
@@ -170,7 +198,7 @@ void execute_commands(command commands[], int commandc, char *lwd){
         command *cmd=&commands[i];
 
         //no previous incoming pipe & not piped to next command -> single command, execute directly
-        if(prev_pipeout==-1 && !cmd->pipe_to_next){
+        if(prev_pipeout==-1 && !cmd->pipe_to_next && !cmd->is_subshell){
             launch_program(cmd->args, cmd->argsc, lwd);
             reap();
             continue;
@@ -201,6 +229,15 @@ void execute_commands(command commands[], int commandc, char *lwd){
                 close(fd[0]);//close unused end
                 dup2(fd[1], STDOUT_FILENO);
                 close(fd[1]);//closed redundant descriptors
+            }
+            if(cmd->is_subshell){
+                int inner_argsc=0;
+                while (cmd->args[inner_argsc]!=NULL) inner_argsc++;
+                configure_redirection_dup(&cmd->args[inner_argsc+1], cmd->argsc-inner_argsc);
+                command inner[MAX_COMS];
+                int innerc = group_commands(cmd->args,inner_argsc, inner);
+                execute_commands(inner,innerc, lwd);
+                _exit(0);
             }
             configure_redirection_dup(cmd->args, cmd->argsc);//configure redireection within command
             child(cmd->args,cmd->argsc);
