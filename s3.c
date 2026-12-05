@@ -33,21 +33,21 @@ bool command_with_redirection(char line[]){
     return false;
 }
 
-///Prints a shell prompt and reads input from the user
+///Prints a shell prompt and reads input from the user (with history and tab completion)
 void read_command_line(char line[])
 {
     char shell_prompt[MAX_PROMPT_LEN];
     construct_shell_prompt(shell_prompt);
-    printf("%s", shell_prompt);
 
-    ///See man page of fgets(...)
-    if (fgets(line, MAX_LINE, stdin) == NULL)
-    {
-        perror("fgets failed");
-        exit(1);
+    char *input=readline(shell_prompt);
+    if(input==NULL){
+        printf("\n");
+        exit(0);
     }
-    ///Remove newline (enter)
-    line[strlen(line) - 1] = '\0'; 
+
+    snprintf(line, MAX_LINE, "%s", input);
+    if(line[0]!='\0') add_history(line);
+    free(input);
 }
 
 
@@ -116,6 +116,37 @@ void parse_command(char line[], char *args[], int *argsc){
         token=strtok(NULL, " ");
     }
     args[*argsc]=NULL;
+}
+
+int expand_argument(char *arg, glob_t *matches){
+    if(strchr(arg,'*')==NULL && strchr(arg,'?')==NULL) return 0;
+    else if(glob(arg, GLOB_NOCHECK, NULL, matches)!=0) {
+        fprintf(stderr, "glob error\n");
+        globfree(matches);
+        return -1;
+    }
+    return (int)matches->gl_pathc; //return how many more arguments got expanded from the * or ?
+}
+
+int expand_arguments(char *args[], int argsc, char *expanded_args[], glob_t matches[]){
+    int expanded_argsc=0;
+    int i;
+    for(i=0;i<argsc;i++){
+        int count=expand_argument(args[i], &matches[i]);
+        if(count==-1) break;
+        int added=count;
+        if(count==0){
+            added=1;
+            expanded_args[expanded_argsc++]=args[i]; //keep original arg
+        } 
+        else{ //else meaning that arg is indeed a glob
+            for(int j=0;j<count;j++){
+                expanded_args[expanded_argsc++]=matches[i].gl_pathv[j]; //in place of that glob arg, fill the expanded args
+            }
+        }
+    }
+    expanded_args[expanded_argsc]=NULL;
+    return expanded_argsc;
 }
 
 ///Launch related functions
@@ -230,17 +261,23 @@ void execute_commands(command commands[], int commandc, char *lwd){
                 dup2(fd[1], STDOUT_FILENO);
                 close(fd[1]);//closed redundant descriptors
             }
+            char *expanded_args[MAX_ARGS];
+            glob_t matches[MAX_ARGS]={0};
             if(cmd->is_subshell){
                 int inner_argsc=0;
                 while (cmd->args[inner_argsc]!=NULL) inner_argsc++;
-                configure_redirection_dup(&cmd->args[inner_argsc+1], cmd->argsc-inner_argsc);
+                int expanded_argsc=expand_arguments(&cmd->args[inner_argsc+1], cmd->argsc-inner_argsc, expanded_args, matches);
+                if(expanded_argsc==-1) _exit(1);
+                configure_redirection_dup(expanded_args, expanded_argsc);
                 command inner[MAX_COMS];
                 int innerc = group_commands(cmd->args,inner_argsc, inner);
                 execute_commands(inner,innerc, lwd);
                 _exit(0);
             }
-            configure_redirection_dup(cmd->args, cmd->argsc);//configure redireection within command
-            child(cmd->args,cmd->argsc);
+            int expanded_argsc=expand_arguments(cmd->args, cmd->argsc, expanded_args, matches);
+            if(expanded_argsc==-1) _exit(1);
+            configure_redirection_dup(expanded_args, expanded_argsc);//configure redireection within command
+            child(expanded_args,expanded_argsc);
             exit(1);
         }
 
@@ -334,6 +371,15 @@ void launch_program(char *args[], int argsc, char *lwd)
     if (argsc==0||args[ARG_PROGNAME]==NULL) return;
 
     if (strcmp(args[ARG_PROGNAME],"exit")==0) exit(0);
+
+    char *expanded_args[MAX_ARGS];
+    glob_t matches[MAX_ARGS]={0};
+    int original_argsc=argsc;
+    int expanded_argsc=expand_arguments(args, argsc, expanded_args, matches);
+    if(expanded_argsc==-1) return;
+
+    args=expanded_args;
+    argsc=expanded_argsc;
 
     if (strcmp(args[ARG_PROGNAME],"cd")==0){
         change_directory(args, argsc, lwd);
