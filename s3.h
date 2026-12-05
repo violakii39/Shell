@@ -14,6 +14,10 @@
 
 #include <stdbool.h>
 
+#include <glob.h>
+#include <readline/readline.h>
+#include <readline/history.h>
+
 ///Constants for array sizes, defined for clarity and code readability
 #define MAX_LINE 1024
 #define MAX_ARGS 128
@@ -67,4 +71,7 @@ typedef struct{
 
 int group_commands(char *args[], int argsc, command commands[]);
 void execute_commands(command commands[], int commandc, char *lwd);
+
+int expand_argument(char *arg, glob_t *matches);
+int expand_arguments(char *args[], int argsc, char *expanded_args[], glob_t matches[]);
 #endif
